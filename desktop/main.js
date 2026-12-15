@@ -1,308 +1,63 @@
-const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, dialog, desktopCapturer, session, nativeImage, screen, shell, clipboard, net } = require('electron');
-const fs = require('fs');
-const path = require('path');
-
-const CFG = require('./config.json');
-const API = (CFG.api || '').replace(/\/$/, '');
-const SITE = CFG.url || '';
-const ORIGIN = (() => { try { return new URL(SITE).origin; } catch { return ''; } })();
-// 打包时会把网页一起装进应用（site/index.html）：这样不依赖 GitHub Pages，国内也能打开界面
-const { pathToFileURL } = require('url');
-const LOCAL = path.join(__dirname, 'site', 'index.html');
-const USE_LOCAL = fs.existsSync(LOCAL);
-const LOCAL_HREF = pathToFileURL(LOCAL).href;
-const U = (f) => path.join(app.getPath('userData'), f);
-const rd = (f, d) => { try { return JSON.parse(fs.readFileSync(U(f), 'utf8')); } catch { return d; } };
-const wr = (f, v) => { try { fs.writeFileSync(U(f), JSON.stringify(v)); } catch {} };
-const icon = nativeImage.createFromPath(path.join(__dirname, 'icon.png'));
-
-let acct = rd('account.json', null);                       // 登录信息 {uid, token, acct}
-let prefs = { w: 420, h: 680, top: true, orb: null, guest: false, ...rd('prefs.json', {}) };
-const savePrefs = () => wr('prefs.json', prefs);
-let ORB = Math.max(36, Math.min(160, prefs.orbSize || 64));
-let loginWin, orb, chat, tray, quitting = false;
-
-if (!app.requestSingleInstanceLock()) app.quit();
-const fromSite = (e) => { try { return USE_LOCAL ? e.senderFrame.url.startsWith(LOCAL_HREF) : new URL(e.senderFrame.url).origin === ORIGIN; } catch { return false; } };
-const fromLocal = (e) => { try { return e.senderFrame.url.startsWith('file:'); } catch { return false; } };
-const tools = require('./tools')({ getChat: () => chat, fromSite, rd, wr });
-
-// ---------------- 登录窗口 ----------------
-function createLogin() {
-  loginWin = new BrowserWindow({
-    width: 380, height: 600, resizable: false, maximizable: false, title: '登录 · 大肥鱼', icon, autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'ui.js'), contextIsolation: true, sandbox: true },
-  });
-  loginWin.setMenu(null);
-  loginWin.loadFile('login.html');
-  loginWin.on('closed', () => { loginWin = null; if (!orb) app.quit(); });
-}
-ipcMain.handle('cfg', async (e) => {
-  if (!fromLocal(e)) return {};
-  // 用 Chromium 的网络栈（会走系统代理），并缓存一份，断网时登录页和悬浮球也能显示头像
-  try { const r = await net.fetch(API + '/config'); const j = await r.json(); if (r.ok) { wr('cfg.json', j); return j; } } catch {}
-  return rd('cfg.json', {});
-});
-ipcMain.handle('login', async (e, kind, name, pw) => {
-  if (!fromLocal(e)) return { error: '被拒绝' };
-  try {
-    const r = await net.fetch(`${API}/auth/${kind === 'register' ? 'register' : 'login'}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, pw }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) return { error: j.error || '失败 ' + r.status };
-    acct = { uid: j.uid, token: j.token, acct: j.name };
-    wr('account.json', acct);
-    startMain();
-    loginWin && loginWin.close();
-    return { ok: 1 };
-  } catch (err) { return { error: '连不上服务器：' + err.message }; }
-});
-ipcMain.handle('guest', (e) => {
-  if (!fromLocal(e)) return;
-  acct = null; wr('account.json', null); prefs.guest = true; savePrefs();
-  startMain();
-  loginWin && loginWin.close();
-});
-
-// ---------------- 悬浮球 + 聊天窗口 ----------------
-function startMain() {
-  if (orb) return;
-  createOrb(); createChat(); makeTray();
-  globalShortcut.register('CommandOrControl+Shift+F', toggleChat);
-  if (process.platform === 'darwin' && app.dock) app.dock.hide();
-}
-function createOrb() {
-  const wa = screen.getPrimaryDisplay().workArea;
-  const pos = prefs.orb || { x: wa.x + wa.width - ORB - 30, y: wa.y + wa.height - ORB - 90 };
-  orb = new BrowserWindow({
-    x: pos.x, y: pos.y, width: ORB, height: ORB, minWidth: 36, minHeight: 36, frame: false, transparent: true, resizable: false, hasShadow: false,
-    alwaysOnTop: true, skipTaskbar: true, show: false, title: '大肥鱼',
-    webPreferences: { preload: path.join(__dirname, 'ui.js'), contextIsolation: true, sandbox: true },
-  });
-  orb.setAlwaysOnTop(true, 'screen-saver');
-  orb.loadFile('orb.html');
-  orb.once('ready-to-show', () => orb.show());
-}
-function createChat() {
-  chat = new BrowserWindow({
-    width: prefs.w, height: prefs.h, minWidth: 320, minHeight: 420, show: false, title: '大肥鱼', icon,
-    frame: false, maximizable: false, minimizable: false, fullscreenable: false, backgroundColor: '#ffffff', alwaysOnTop: prefs.top,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
-  });
-  chat.setMenu(null);
-  chat.webContents.setVisualZoomLevelLimits(1, 1);              // 不要缩放
-  chat.webContents.on('zoom-changed', () => chat.webContents.setZoomLevel(0));
-  chat.webContents.on('before-input-event', (e, i) => { if ((i.control || i.meta) && ['+', '-', '=', '0'].includes(i.key)) e.preventDefault(); });
-  if (USE_LOCAL) chat.loadFile(LOCAL, { query: { api: API } });
-  else chat.loadURL(SITE + (SITE.includes('?') ? '&' : '?') + 'api=' + encodeURIComponent(API));
-  chat.webContents.on('did-finish-load', applyCreds);
-  // 只允许停留在你的网站，其他链接交给系统浏览器
-  chat.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
-  chat.webContents.on('will-navigate', (e, url) => { try { const ok = USE_LOCAL ? url.startsWith(LOCAL_HREF) : new URL(url).origin === ORIGIN; if (!ok) { e.preventDefault(); shell.openExternal(url); } } catch {} });
-  chat.on('close', (e) => { if (!quitting) { e.preventDefault(); chat.hide(); } });
-  let t;
-  chat.on('resize', () => { clearTimeout(t); t = setTimeout(() => { if (chat && !chat.isDestroyed()) { const [w, h] = chat.getSize(); prefs.w = w; prefs.h = h; savePrefs(); } }, 400); });
-}
-// 把登录信息写进聊天页面（网页版的账号就是同一个）
-function applyCreds() {
-  if (!chat || chat.isDestroyed()) return Promise.resolve();
-  const c = JSON.stringify(acct);
-  return chat.webContents.executeJavaScript(`(()=>{try{const c=${c},s=JSON.parse(localStorage.getItem('ff_s')||'{}');if((s.token||'')===(c?c.token:''))return;
-if(c){s.uid=c.uid;s.token=c.token;s.acct=c.acct}else{delete s.token;delete s.acct;s.uid=''}
-localStorage.setItem('ff_s',JSON.stringify(s));['ff_chat','ff_mem','ff_dia','ff_dirty'].forEach(k=>localStorage.removeItem(k));location.reload()}catch(e){}})()`).catch(() => {});
-}
-function placeChat() {
-  const ob = orb.getBounds(), wa = screen.getDisplayMatching(ob).workArea;
-  const w = Math.min(prefs.w, wa.width), h = Math.min(prefs.h, wa.height);
-  const x = Math.max(wa.x, Math.min(ob.x + ORB - w, wa.x + wa.width - w));
-  let y = ob.y - h - 10; if (y < wa.y) y = ob.y + ORB + 10;
-  y = Math.max(wa.y, Math.min(y, wa.y + wa.height - h));
-  chat.setBounds({ x, y, width: w, height: h });
-}
-function toggleChat() {
-  if (!chat || chat.isDestroyed()) return;
-  if (chat.isVisible()) chat.hide();
-  else { placeChat(); chat.show(); chat.focus(); orb && orb.webContents.send('badge', false); }
-}
-const press = (sel) => {
-  if (!chat) return;
-  if (!chat.isVisible()) { placeChat(); chat.show(); }
-  chat.focus();
-  chat.webContents.executeJavaScript(`(document.querySelector('${sel}')||{click(){}}).click()`).catch(() => {});
-  orb && orb.webContents.send('badge', false);
-};
-// 拖动悬浮球：左键按住拖动，不动就是点击
-let dr = null;
-ipcMain.handle('drag', (e, st) => {
-  if (!orb || !fromLocal(e)) return false;
-  const c = screen.getCursorScreenPoint();
-  if (st === 'start') { const b = orb.getBounds(); dr = { c, x: b.x, y: b.y, moved: false }; return false; }
-  if (!dr) return false;
-  const dx = c.x - dr.c.x, dy = c.y - dr.c.y;
-  if (st === 'move') { if (Math.abs(dx) + Math.abs(dy) > 4) dr.moved = true; if (dr.moved) orb.setBounds({ x: dr.x + dx, y: dr.y + dy, width: ORB, height: ORB }); return false; }
-  const moved = dr.moved; dr = null;
-  if (moved) { const b = orb.getBounds(); prefs.orb = { x: b.x, y: b.y }; savePrefs(); } else toggleChat();
-  return moved;
-});
-ipcMain.on('ping', (e) => { if (fromSite(e) && chat && !chat.isVisible() && orb) orb.webContents.send('badge', true); });
-ipcMain.on('menu', (e) => { if (fromLocal(e)) buildMenu().popup({ window: orb }); });
-
-function setOrbSize(n) {
-  if (!orb) return;
-  n = Math.max(36, Math.min(160, Math.round(n)));
-  const b = orb.getBounds(), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
-  ORB = n; prefs.orbSize = n;
-  const x = Math.round(cx - n / 2), y = Math.round(cy - n / 2);
-  orb.setBounds({ x, y, width: n, height: n }); prefs.orb = { x, y }; savePrefs();
-}
-ipcMain.on('orbsize', (e, d) => { if (fromLocal(e)) setOrbSize(ORB + (d > 0 ? 4 : -4)); });   // 鼠标放在头像上滚轮调大小
-// 网页加载到头像后，顺手缓存并推给悬浮球（这样悬浮球永远和聊天里的统一头像一致）
-ipcMain.on('avatar', (e, a) => {
-  if (!fromSite(e) || typeof a !== 'string' || !a.startsWith('data:image/') || a.length > 300000) return;
-  const c = rd('cfg.json', {}); c.avatar = a; wr('cfg.json', c);
-  if (orb && !orb.isDestroyed()) orb.webContents.send('avatar', a);
-});
-ipcMain.on('hide', (e) => { if (fromSite(e) && chat) chat.hide(); });
-
-function buildMenu() {
-  const sizes = [['小', 360, 560], ['中', 420, 680], ['大', 520, 780], ['超大', 640, 880]];
-  return Menu.buildFromTemplate([
-    { label: chat && chat.isVisible() ? '收起聊天' : '打开聊天', click: toggleChat },
-    { type: 'separator' },
-    { label: '📞 语音通话', click: () => press('#bc') },
-    { label: '📖 她的日记', click: () => press('#bd') },
-    { label: '🧠 她的记忆', click: () => press('#bm') },
-    { label: '👀 让她看看我的屏幕', click: () => press('#bsc') },
-    { label: '⚙️ 设置', click: () => press('#bs') },
-    { type: 'separator' },
-    { label: '聊天窗口大小（也可以直接拖边缘）', submenu: sizes.map(([n, w, h]) => ({ label: `${n}  ${w}×${h}`, type: 'radio', checked: prefs.w === w && prefs.h === h, click: () => { prefs.w = w; prefs.h = h; savePrefs(); if (chat.isVisible()) placeChat(); } })) },
-    { label: '始终置顶', type: 'checkbox', checked: prefs.top, click: (m) => { prefs.top = m.checked; savePrefs(); chat.setAlwaysOnTop(m.checked); } },
-    { label: '悬浮头像大小（鼠标放在头像上滚轮也能调）', submenu: [['小', 44], ['中', 64], ['大', 88], ['特大', 120]].map(([n, v]) => ({ label: `${n}  ${v}px`, type: 'radio', checked: ORB === v, click: () => setOrbSize(v) })) },
-    { label: '清除文件授权（她将只能访问工作区）', click: () => tools.clearRoots() },
-    { label: '开机自启', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: (m) => app.setLoginItemSettings({ openAtLogin: m.checked }) },
-    { type: 'separator' },
-    { label: acct ? `账号：${acct.acct}` : '游客模式', enabled: false },
-    { label: acct ? '退出登录' : '登录 / 注册', click: logout },
-    { label: '退出大肥鱼', click: () => { quitting = true; app.quit(); } },
-  ]);
-}
-function makeTray() {
-  tray = new Tray(icon.resize({ width: 18, height: 18 }));
-  tray.setToolTip('大肥鱼');
-  tray.on('click', toggleChat);
-  tray.on('right-click', () => tray.popUpContextMenu(buildMenu()));
-}
-async function logout() {
-  acct = null; wr('account.json', null); prefs.guest = false; savePrefs();
-  await applyCreds();
-  setTimeout(() => {
-    globalShortcut.unregisterAll();
-    [orb, chat].forEach((w) => w && !w.isDestroyed() && w.destroy());
-    tray && tray.destroy();
-    orb = chat = tray = null;
-    createLogin();
-  }, 400);
-}
-
-// ---------------- 读取文件（日记用） ----------------
-const EXT = /\.(txt|md|markdown|log|csv|js|ts|py|html|css|java|c|cpp|go|rs|sh|yml|yaml|ini|tex)$/i;
-const SECRET = /(\.env|secret|password|passwd|token|credential|id_rsa|\.pem|\.key)/i;
-function walk(dir, depth, out) {
-  if (depth > 3 || out.length > 400) return;
-  let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-  for (const d of list) {
-    if (d.name.startsWith('.') || d.name === 'node_modules' || SECRET.test(d.name)) continue;
-    const p = path.join(dir, d.name);
-    if (d.isDirectory()) walk(p, depth + 1, out);
-    else if (EXT.test(d.name)) { try { const st = fs.statSync(p); if (st.size < 2e6) out.push({ p, m: st.mtimeMs }); } catch {} }
-  }
-}
-const approvedToday = {};
-const loadFolders = () => rd('folders.json', []);
-ipcMain.handle('folders', (e) => (fromSite(e) ? loadFolders() : []));
-ipcMain.handle('pick', async (e) => {
-  if (!fromSite(e)) return null;
-  const r = await dialog.showOpenDialog(chat, { title: '选择允许大肥鱼读取的文件夹', properties: ['openDirectory'] });
-  if (r.canceled || !r.filePaths[0]) return null;
-  const l = loadFolders(); if (!l.includes(r.filePaths[0])) { l.push(r.filePaths[0]); wr('folders.json', l); }
-  return r.filePaths[0];
-});
-ipcMain.handle('read', (e, folder, hours) => {
-  if (!fromSite(e) || !loadFolders().includes(folder)) return [];
-  const out = []; walk(folder, 0, out);
-  const since = Date.now() - Math.min(+hours || 24, 168) * 36e5;
-  const list = out.filter((f) => f.m >= since).sort((a, b) => b.m - a.m).slice(0, 12);
-  if (!list.length) return [];
-  const today = new Date().toDateString();
-  if (approvedToday[folder] !== today) {
-    const ok = dialog.showMessageBoxSync(chat, { type: 'question', buttons: ['允许', '拒绝'], defaultId: 1, cancelId: 1, title: '大肥鱼想读取文件', message: `允许大肥鱼读取「${path.basename(folder)}」里最近改动的 ${list.length} 个文件吗？`, detail: list.map((f) => path.relative(folder, f.p)).join('\n') + '\n\n内容会发送给 AI 模型。' });
-    if (ok !== 0) return [];
-    approvedToday[folder] = today;
-  }
-  return list.map((f) => { let text = ''; try { text = fs.readFileSync(f.p, 'utf8').slice(0, 3000); } catch {} return { rel: path.relative(folder, f.p), mtime: f.m, text }; });
-});
-
-// ---------------- 识屏 ----------------
-let shotOk = 0;
-ipcMain.handle('shot', async (e) => {
-  if (!fromSite(e)) return null;
-  if (Date.now() > shotOk) {
-    const r = dialog.showMessageBoxSync(chat, { type: 'question', buttons: ['允许这一次', '10 分钟内都允许', '拒绝'], defaultId: 2, cancelId: 2, title: '大肥鱼想看你的屏幕', message: '允许她看一眼你现在的屏幕吗？', detail: '截图会发送给 AI 模型。' });
-    if (r === 2) return null;
-    if (r === 1) shotOk = Date.now() + 6e5;
-  }
-  chat.setOpacity(0); orb && orb.setOpacity(0);              // 截图时先把她自己藏起来
-  await new Promise((r) => setTimeout(r, 280));
-  try {
-    const d = screen.getDisplayMatching(chat.getBounds()).size;
-    const src = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.min(d.width, 1600), height: Math.min(d.height, 1000) } });
-    if (!src[0]) return null;
-    const img = src[0].thumbnail;
-    return { full: 'data:image/jpeg;base64,' + img.toJPEG(75).toString('base64'), thumb: 'data:image/jpeg;base64,' + img.resize({ width: 420 }).toJPEG(60).toString('base64') };
-  } finally { chat.setOpacity(1); orb && orb.setOpacity(1); }
-});
-
-// ---------------- agent：她能帮你做的小事（每次都要你点允许） ----------------
-ipcMain.handle('act', async (e, a) => {
-  if (!fromSite(e) || !a) return { error: '被拒绝' };
-  const ask = (message, detail) => dialog.showMessageBoxSync(chat, { type: 'question', buttons: ['允许', '拒绝'], defaultId: 1, cancelId: 1, title: '大肥鱼想帮你做件事', message, detail: detail || '' }) === 0;
-  const arg = String(a.arg || '');
-  if (a.type === 'open') {
-    let u; try { u = new URL(arg); } catch { return { error: '网址无效' }; }
-    if (!/^https?:$/.test(u.protocol)) return { error: '只支持 http / https 网址' };
-    if (!ask('在浏览器里打开这个网页？', u.href)) return { error: '你拒绝了' };
-    await shell.openExternal(u.href); return { ok: 1, msg: '已打开 ' + u.host };
-  }
-  if (a.type === 'copy') {
-    const t = arg.slice(0, 5000);
-    if (!ask('把这段文字复制到剪贴板？', t.slice(0, 300))) return { error: '你拒绝了' };
-    clipboard.writeText(t); return { ok: 1, msg: '已复制到剪贴板' };
-  }
-  if (a.type === 'clip') {
-    if (!ask('让她读一下你剪贴板里的文字？', '内容会发送给 AI 模型。')) return { error: '你拒绝了' };
-    return { text: clipboard.readText().slice(0, 3000) };
-  }
-  if (a.type === 'note') {
-    const i = arg.indexOf('|'), name = (i < 0 ? '笔记' : arg.slice(0, i)).replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 40) || '笔记', body = i < 0 ? arg : arg.slice(i + 1);
-    if (!ask(`保存一个笔记「${name}.txt」到 文档/大肥鱼 文件夹？`, body.slice(0, 300))) return { error: '你拒绝了' };
-    const dir = path.join(app.getPath('documents'), '大肥鱼'); fs.mkdirSync(dir, { recursive: true });
-    let f = path.join(dir, name + '.txt'), n = 1; while (fs.existsSync(f)) f = path.join(dir, `${name}(${n++}).txt`);
-    fs.writeFileSync(f, body, 'utf8'); shell.showItemInFolder(f); return { ok: 1, msg: '已保存到 ' + path.basename(f) };
-  }
-  return { error: '不支持的操作' };
-});
-
-app.whenReady().then(() => {
-  if (!USE_LOCAL && (!ORIGIN || SITE.includes('你的'))) { dialog.showErrorBox('还没设置网站地址', '请打开 config.json，把 url 改成你的大肥鱼网址（GitHub Pages 地址）'); app.quit(); return; }
-  // 只给你的网站开放麦克风和通知（语音通话要用）
-  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, d) => {
-    let same = false; try { same = USE_LOCAL ? d.requestingUrl.startsWith(LOCAL_HREF) : new URL(d.requestingUrl).origin === ORIGIN; } catch {}
-    cb(same && (perm === 'media' || perm === 'notifications'));
-  });
-  if (acct || prefs.guest) startMain(); else createLogin();
-});
-app.on('second-instance', () => { if (chat && !chat.isDestroyed()) { placeChat(); chat.show(); chat.focus(); } else if (loginWin) loginWin.focus(); });
-app.on('before-quit', () => { quitting = true; });
-app.on('window-all-closed', () => {});
-app.on('will-quit', () => globalShortcut.unregisterAll());
+const{app,BrowserWindow,Menu,Tray,ipcMain,dialog,shell,clipboard,screen,desktopCapturer,session,Notification,globalShortcut,nativeImage}=require('electron');
+const fs=require('fs'),path=require('path'),os=require('os'),cp=require('child_process');
+if(!app.requestSingleInstanceLock())app.exit();
+let cfg={folders:[]},WS,ball,chat,tray,CF;const okF=new Set(),save=()=>{try{fs.writeFileSync(CF,JSON.stringify(cfg))}catch{}};
+const BW=84,pre=path.join(__dirname,'preload.js');
+function showChat(){const b=ball.getBounds(),w=chat.getBounds(),a=screen.getDisplayMatching(b).workArea;let x=b.x+b.width-w.width,y=b.y-w.height-8;if(y<a.y)y=b.y+b.height+8;
+ x=Math.min(Math.max(x,a.x),a.x+a.width-w.width);y=Math.min(Math.max(y,a.y),a.y+a.height-w.height);chat.setPosition(x,y);chat.show();chat.focus();ball.webContents.send('dot',0)}
+const toggle=()=>chat.isVisible()?chat.hide():showChat();
+async function menu(){const ev=s=>chat.webContents.executeJavaScript(s).catch(()=>{}),w=await ev('window.__watchState&&window.__watchState()'),ck=sel=>()=>{showChat();ev(`document.querySelector('${sel}').click()`)};
+ Menu.buildFromTemplate([{label:'打开聊天',click:showChat},{label:'语音通话',click:ck('#bc')},{label:'日记',click:ck('#bd')},{label:'记忆',click:ck('#bm')},{label:'设置',click:ck('#bs')},{type:'separator'},
+ {label:'陪伴模式（定时看屏幕）',type:'checkbox',checked:!!w,click:()=>ev('window.__toggleWatch()')},
+ {label:'允许她看屏幕',type:'checkbox',checked:cfg.screenOK!==false,click:i=>{cfg.screenOK=i.checked;save()}},
+ {label:'开机自启',type:'checkbox',checked:app.getLoginItemSettings().openAtLogin,click:i=>app.setLoginItemSettings({openAtLogin:i.checked})},{type:'separator'},{label:'退出',click:()=>app.exit()}]).popup({window:ball})}
+async function shot(){if(cfg.screenOK===undefined){const r=await dialog.showMessageBox({type:'question',message:'允许大肥鱼偶尔看你的屏幕吗？',detail:'截图只会发给你设置的聊天模型，不会保存。之后可在悬浮球右键菜单里随时关闭。',buttons:['允许','不允许'],defaultId:0});cfg.screenOK=r.response==0;save()}
+ if(!cfg.screenOK)return null;const d=screen.getPrimaryDisplay(),L=await desktopCapturer.getSources({types:['screen'],thumbnailSize:d.size}),s=L.find(x=>x.display_id==String(d.id))||L[0];if(!s)return null;
+ const im=s.thumbnail,z=im.getSize(),k=Math.min(1,1280/Math.max(z.width,z.height)),f=i=>'data:image/jpeg;base64,'+i.toJPEG(70).toString('base64');
+ return{full:f(im.resize({width:Math.round(z.width*k),height:Math.round(z.height*k)})),thumb:f(im.resize({width:420,height:Math.round(420*z.height/z.width)}))}}
+const P=()=>({桌面:app.getPath('desktop'),下载:app.getPath('downloads'),文档:app.getPath('documents'),工作区:WS});
+const rs=p=>{p=String(p||'');for(const[k,v]of Object.entries(P()))if(p==k||p.startsWith(k+'/')||p.startsWith(k+'\\'))return path.join(v,p.slice(k.length));return p.startsWith('~')?path.join(os.homedir(),p.slice(1)):path.resolve(WS,p)};
+const inside=p=>[...Object.values(P()),...cfg.folders].some(r=>{const x=path.relative(r,p);return!x.startsWith('..')&&!path.isAbsolute(x)});
+const MUT=new Set(['write','edit','mkdir','move','copyfile','trash','run','open']),IMG=/\.(png|jpe?g|gif|webp)$/i,TXT=/\.(txt|md|js|ts|py|json|csv|html|css|java|c|cpp|cs|go|rs|lua|yml|yaml|log|ini|xml)$/i;
+async function tools(cs){const m=cs.filter(c=>MUT.has(c.tool)||((c.tool=='ls'||c.tool=='read')&&!inside(rs(c.path))));
+ if(m.length){const r=await dialog.showMessageBox({type:'warning',message:'大肥鱼想在你的电脑上执行 '+m.length+' 个操作',detail:m.map(c=>c.tool+' '+(c.cmd||c.url||[c.path,c.from,c.to].filter(Boolean).join(' → '))).join('\n').slice(0,1500),buttons:['允许','拒绝'],defaultId:1,cancelId:1});if(r.response)return cs.map(()=>({error:'用户拒绝了'}))}
+ const o=[];for(const c of cs){try{o.push(await one(c))}catch(e){o.push({error:e.message})}}return o}
+async function one(c){const p=c.path&&rs(c.path);switch(c.tool){
+case'ls':return{text:fs.readdirSync(p,{withFileTypes:true}).slice(0,300).map(e=>(e.isDirectory()?'[目录] ':'')+e.name).join('\n')||'(空)'};
+case'read':if(IMG.test(p)){const im=nativeImage.createFromPath(p),s=im.getSize(),k=Math.min(1,1280/Math.max(s.width,s.height));return{text:'图片已附上',image:'data:image/jpeg;base64,'+im.resize({width:Math.round(s.width*k)||1,height:Math.round(s.height*k)||1}).toJPEG(80).toString('base64')}}
+ if(/\.(docx|pptx|xlsx|pdf)$/i.test(p))return{error:'桌面版暂不支持直接读 Office/PDF，请让用户另存为 txt 或粘贴内容'};return{text:fs.readFileSync(p,'utf8').slice(0,20000)};
+case'write':fs.mkdirSync(path.dirname(p),{recursive:true});if(fs.existsSync(p))fs.copyFileSync(p,p+'.bak');fs.writeFileSync(p,c.content??'');return{text:'已写入 '+p};
+case'edit':{const t=fs.readFileSync(p,'utf8');if(!t.includes(c.find))return{error:'没找到要替换的文字'};fs.copyFileSync(p,p+'.bak');fs.writeFileSync(p,t.replace(c.find,()=>c.replace));return{text:'已修改 '+p}}
+case'mkdir':fs.mkdirSync(p,{recursive:true});return{text:'已创建'};
+case'move':fs.mkdirSync(path.dirname(rs(c.to)),{recursive:true});fs.renameSync(rs(c.from),rs(c.to));return{text:'已移动'};
+case'copyfile':fs.mkdirSync(path.dirname(rs(c.to)),{recursive:true});fs.copyFileSync(rs(c.from),rs(c.to));return{text:'已复制'};
+case'trash':await shell.trashItem(p);return{text:'已放入回收站'};
+case'run':return await new Promise(r=>{const w=process.platform=='win32';cp.execFile(w?'powershell.exe':'/bin/bash',w?['-NoProfile','-Command','[Console]::OutputEncoding=[Text.Encoding]::UTF8;'+c.cmd]:['-lc',c.cmd],{cwd:c.cwd?rs(c.cwd):WS,timeout:60000,maxBuffer:1e6,windowsHide:true},(e,o,er)=>r({text:((o||'')+(er||'')+(e&&!o&&!er?e.message:'')).slice(0,8000)||'完成'}))});
+case'open':if(!/^https?:\/\//.test(c.url))return{error:'只能打开网页'};shell.openExternal(c.url);return{text:'已打开'};
+case'copy':clipboard.writeText(String(c.text||''));return{text:'已复制到剪贴板'};
+case'clip':return{text:clipboard.readText().slice(0,8000)};
+case'paths':return{text:Object.entries(P()).map(([k,v])=>k+'：'+v).join('\n')};
+default:return{error:'桌面版暂未实现 '+c.tool+'（已实现：ls read write edit mkdir move copyfile trash run open copy clip paths）'}}}
+function walk(d,o=[],n=0){if(n>3||o.length>400)return o;try{for(const e of fs.readdirSync(d,{withFileTypes:true})){if(e.name[0]=='.'||e.name=='node_modules')continue;const p=path.join(d,e.name);e.isDirectory()?walk(p,o,n+1):TXT.test(e.name)&&o.push(p)}}catch{}return o}
+ipcMain.handle('folders',()=>cfg.folders);
+ipcMain.handle('pick',async()=>{const r=await dialog.showOpenDialog({properties:['openDirectory']});if(r.canceled)return null;const p=r.filePaths[0];if(!cfg.folders.includes(p))cfg.folders.push(p);save();return p});
+ipcMain.handle('recent',async(e,dir,n)=>{if(!cfg.folders.includes(dir))return[];if(!okF.has(dir)){const r=await dialog.showMessageBox({message:'允许大肥鱼读取这个文件夹里最近改动的文件来写日记吗？',detail:dir,buttons:['允许','不允许']});if(r.response)return[];okF.add(dir)}
+ return walk(dir).map(p=>({p,t:fs.statSync(p).mtimeMs})).sort((a,b)=>b.t-a.t).slice(0,n).map(x=>({rel:path.relative(dir,x.p),text:fs.readFileSync(x.p,'utf8').slice(0,1500)}))});
+ipcMain.handle('info',()=>({platform:process.platform,desktop:app.getPath('desktop'),documents:app.getPath('documents'),downloads:app.getPath('downloads'),workspace:WS}));
+ipcMain.handle('tools',(e,c)=>tools(c));ipcMain.handle('shot',shot);
+ipcMain.on('hide',()=>chat.hide());ipcMain.on('avatar',(e,u)=>{cfg.avatar=u;save();ball.webContents.send('av',u)});ipcMain.on('getav',e=>e.returnValue=cfg.avatar||'');
+ipcMain.on('ping',()=>{if(!chat.isVisible())ball.webContents.send('dot',1)});
+ipcMain.on('notify',(e,t,b)=>{if(chat.isVisible())return;ball.webContents.send('dot',1);const n=new Notification({title:t,body:b});n.on('click',showChat);n.show()});
+let ds;ipcMain.on('bd',()=>{ds=ball.getPosition()});ipcMain.on('bm',(e,dx,dy)=>{if(ds)ball.setBounds({x:ds[0]+dx,y:ds[1]+dy,width:BW,height:BW})});
+ipcMain.on('bu',()=>{cfg.ball=ball.getPosition();save()});ipcMain.on('bc',toggle);ipcMain.on('bx',menu);
+app.on('window-all-closed',()=>{});
+app.whenReady().then(()=>{CF=path.join(app.getPath('userData'),'cfg.json');try{cfg={...cfg,...JSON.parse(fs.readFileSync(CF,'utf8'))}}catch{}
+ WS=path.join(app.getPath('documents'),'大肥鱼工作区');fs.mkdirSync(WS,{recursive:true});
+ session.defaultSession.setPermissionRequestHandler((w,p,cb)=>cb(['media','notifications','clipboard-sanitized-write'].includes(p)));
+ const a=screen.getPrimaryDisplay().workArea,bp=cfg.ball||[a.x+a.width-120,a.y+a.height-140];
+ ball=new BrowserWindow({width:BW,height:BW,x:bp[0],y:bp[1],frame:false,transparent:true,alwaysOnTop:true,skipTaskbar:true,resizable:false,hasShadow:false,focusable:false,webPreferences:{nodeIntegration:true,contextIsolation:false}});
+ ball.setAlwaysOnTop(true,'screen-saver');ball.setContentProtection(true);ball.loadFile(path.join(__dirname,'ball.html'));
+ chat=new BrowserWindow({width:400,height:680,show:false,frame:false,alwaysOnTop:true,skipTaskbar:true,backgroundColor:'#ffffff',webPreferences:{preload:pre,webSecurity:false,backgroundThrottling:false}});
+ chat.setContentProtection(true);chat.loadFile(path.join(__dirname,'app','index.html'));chat.on('close',e=>{e.preventDefault();chat.hide()});
+ tray=new Tray(nativeImage.createFromPath(path.join(__dirname,'icon.png')));tray.setToolTip('大肥鱼');tray.on('click',toggle);tray.setContextMenu(Menu.buildFromTemplate([{label:'显示/隐藏聊天',click:toggle},{label:'退出',click:()=>app.exit()}]));
+ globalShortcut.register('Control+Alt+F',toggle)});
