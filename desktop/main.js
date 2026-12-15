@@ -2,12 +2,12 @@ const{app,BrowserWindow,Menu,Tray,ipcMain,dialog,shell,clipboard,screen,desktopC
 const fs=require('fs'),path=require('path'),os=require('os'),cp=require('child_process');
 if(!app.requestSingleInstanceLock())app.exit();
 let cfg={folders:[]},WS,ball,chat,tray,CF;const okF=new Set(),save=()=>{try{fs.writeFileSync(CF,JSON.stringify(cfg))}catch{}};
-const BW=84,pre=path.join(__dirname,'preload.js');
+let BW=84;const pre=path.join(__dirname,'preload.js');
 function showChat(){const b=ball.getBounds(),w=chat.getBounds(),a=screen.getDisplayMatching(b).workArea;let x=b.x+b.width-w.width,y=b.y-w.height-8;if(y<a.y)y=b.y+b.height+8;
  x=Math.min(Math.max(x,a.x),a.x+a.width-w.width);y=Math.min(Math.max(y,a.y),a.y+a.height-w.height);chat.setPosition(x,y);chat.show();chat.focus();ball.webContents.send('dot',0)}
 const toggle=()=>chat.isVisible()?chat.hide():showChat();
 async function menu(){const ev=s=>chat.webContents.executeJavaScript(s).catch(()=>{}),w=await ev('window.__watchState&&window.__watchState()'),ck=sel=>()=>{showChat();ev(`document.querySelector('${sel}').click()`)};
- Menu.buildFromTemplate([{label:'打开聊天',click:showChat},{label:'语音通话',click:ck('#bc')},{label:'日记',click:ck('#bd')},{label:'记忆',click:ck('#bm')},{label:'设置',click:ck('#bs')},{type:'separator'},
+ Menu.buildFromTemplate([{label:'打开完整聊天（点球是小输入框，滚轮调球大小）',click:showChat},{label:'语音通话',click:ck('#bc')},{label:'日记',click:ck('#bd')},{label:'记忆',click:ck('#bm')},{label:'设置',click:ck('#bs')},{type:'separator'},
  {label:'陪伴模式（定时看屏幕）',type:'checkbox',checked:!!w,click:()=>ev('window.__toggleWatch()')},
  {label:'允许她看屏幕',type:'checkbox',checked:cfg.screenOK!==false,click:i=>{cfg.screenOK=i.checked;save()}},
  {label:'开机自启',type:'checkbox',checked:app.getLoginItemSettings().openAtLogin,click:i=>app.setLoginItemSettings({openAtLogin:i.checked})},{type:'separator'},{label:'退出',click:()=>app.exit()}]).popup({window:ball})}
@@ -46,18 +46,33 @@ ipcMain.handle('recent',async(e,dir,n)=>{if(!cfg.folders.includes(dir))return[];
 ipcMain.handle('info',()=>({platform:process.platform,desktop:app.getPath('desktop'),documents:app.getPath('documents'),downloads:app.getPath('downloads'),workspace:WS}));
 ipcMain.handle('tools',(e,c)=>tools(c));ipcMain.handle('shot',shot);
 ipcMain.on('hide',()=>chat.hide());ipcMain.on('avatar',(e,u)=>{cfg.avatar=u;save();ball.webContents.send('av',u)});ipcMain.on('getav',e=>e.returnValue=cfg.avatar||'');
-ipcMain.on('ping',()=>{if(!chat.isVisible())ball.webContents.send('dot',1)});
-ipcMain.on('notify',(e,t,b)=>{if(chat.isVisible())return;ball.webContents.send('dot',1);const n=new Notification({title:t,body:b});n.on('click',showChat);n.show()});
+ipcMain.on('ping',()=>{if(!chat.isVisible()&&!(quick&&quick.isVisible()))ball.webContents.send('dot',1)});
+ipcMain.on('notify',(e,t,b)=>{if(chat.isVisible()||(quick&&quick.isVisible()))return;ball.webContents.send('dot',1);const n=new Notification({title:t,body:b});n.on('click',showQuick);n.show()});
 let ds;ipcMain.on('bd',()=>{ds=ball.getPosition()});ipcMain.on('bm',(e,dx,dy)=>{if(ds)ball.setBounds({x:ds[0]+dx,y:ds[1]+dy,width:BW,height:BW})});
-ipcMain.on('bu',()=>{cfg.ball=ball.getPosition();save()});ipcMain.on('bc',toggle);ipcMain.on('bx',menu);
+ipcMain.on('bu',()=>{cfg.ball=ball.getPosition();save()});ipcMain.on('bc',toggleQuick);ipcMain.on('bx',menu);
+let quick,pin=false,st;
+const clamp=(v,a,b)=>Math.min(Math.max(v,a),Math.max(a,b));
+function showQuick(){const b=ball.getBounds(),a=screen.getDisplayMatching(b).workArea,W=340,H=330,right=b.x+b.width/2<a.x+a.width/2;
+ quick.setBounds({x:Math.round(clamp(right?b.x+b.width+4:b.x-W-4,a.x,a.x+a.width-W)),y:Math.round(clamp(b.y+b.height-H+8,a.y,a.y+a.height-H)),width:W,height:H});
+ quick.show();quick.focus();quick.webContents.send('show',right?'l':'r');ball.webContents.send('dot',0)}
+const toggleQuick=()=>quick.isVisible()?quick.hide():showQuick();
+ipcMain.handle('qsend',(e,t)=>chat.webContents.executeJavaScript('window.__quickSend('+JSON.stringify(t)+')'));
+ipcMain.handle('qasr',(e,b)=>chat.webContents.executeJavaScript('window.__quickAsr('+JSON.stringify(b)+')'));
+ipcMain.handle('qauto',async(e,v)=>{if(v!==undefined)await chat.webContents.executeJavaScript('window.__setAuto('+!!v+')');return chat.webContents.executeJavaScript('window.__getAuto()')});
+ipcMain.on('qpin',(e,v)=>{pin=v});ipcMain.on('qfull',()=>{quick.hide();showChat()});ipcMain.on('reply',(e,t)=>quick&&quick.webContents.send('reply',t));
+ipcMain.on('bs',(e,dir)=>{const b=ball.getBounds(),n=Math.max(20,Math.min(220,BW+dir*(BW<60?4:8)));if(n==BW)return;ball.setBounds({x:Math.round(b.x+(b.width-n)/2),y:Math.round(b.y+(b.height-n)/2),width:n,height:n});BW=n;clearTimeout(st);st=setTimeout(()=>{cfg.size=BW;cfg.ball=ball.getPosition();save()},500)});
 app.on('window-all-closed',()=>{});
 app.whenReady().then(()=>{CF=path.join(app.getPath('userData'),'cfg.json');try{cfg={...cfg,...JSON.parse(fs.readFileSync(CF,'utf8'))}}catch{}
- WS=path.join(app.getPath('documents'),'大肥鱼工作区');fs.mkdirSync(WS,{recursive:true});
+ BW=cfg.size||84;WS=path.join(app.getPath('documents'),'大肥鱼工作区');fs.mkdirSync(WS,{recursive:true});
  session.defaultSession.setPermissionRequestHandler((w,p,cb)=>cb(['media','notifications','clipboard-sanitized-write'].includes(p)));
  const a=screen.getPrimaryDisplay().workArea,bp=cfg.ball||[a.x+a.width-120,a.y+a.height-140];
- ball=new BrowserWindow({width:BW,height:BW,x:bp[0],y:bp[1],frame:false,transparent:true,alwaysOnTop:true,skipTaskbar:true,resizable:false,hasShadow:false,focusable:false,webPreferences:{nodeIntegration:true,contextIsolation:false}});
+ ball=new BrowserWindow({width:BW,height:BW,x:bp[0],y:bp[1],frame:false,transparent:true,alwaysOnTop:true,skipTaskbar:true,resizable:false,minWidth:20,minHeight:20,hasShadow:false,focusable:false,webPreferences:{nodeIntegration:true,contextIsolation:false}});
  ball.setAlwaysOnTop(true,'screen-saver');ball.setContentProtection(true);ball.loadFile(path.join(__dirname,'ball.html'));
- chat=new BrowserWindow({width:400,height:680,show:false,frame:false,alwaysOnTop:true,skipTaskbar:true,backgroundColor:'#ffffff',webPreferences:{preload:pre,webSecurity:false,backgroundThrottling:false}});
+ chat=new BrowserWindow({width:400,height:680,show:false,frame:false,alwaysOnTop:true,skipTaskbar:true,backgroundColor:'#ffffff',webPreferences:{preload:pre,webSecurity:false,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}});
  chat.setContentProtection(true);chat.loadFile(path.join(__dirname,'app','index.html'));chat.on('close',e=>{e.preventDefault();chat.hide()});
+
+ quick=new BrowserWindow({width:340,height:330,show:false,frame:false,transparent:true,alwaysOnTop:true,skipTaskbar:true,resizable:false,hasShadow:false,webPreferences:{nodeIntegration:true,contextIsolation:false,backgroundThrottling:false}});
+ quick.setAlwaysOnTop(true,'screen-saver');quick.setContentProtection(true);quick.loadFile(path.join(__dirname,'quick.html'));
+ quick.on('blur',()=>{if(!pin)setTimeout(()=>{if(quick&&!quick.isDestroyed()&&!quick.isFocused()&&!pin)quick.hide()},150)});
  tray=new Tray(nativeImage.createFromPath(path.join(__dirname,'icon.png')));tray.setToolTip('大肥鱼');tray.on('click',toggle);tray.setContextMenu(Menu.buildFromTemplate([{label:'显示/隐藏聊天',click:toggle},{label:'退出',click:()=>app.exit()}]));
- globalShortcut.register('Control+Alt+F',toggle)});
+ globalShortcut.register('Control+Alt+F',toggleQuick)});

@@ -1,5 +1,5 @@
 {"name":"fatfish-desktop","version":"1.0.0","main":"main.js","description":"大肥鱼桌面陪伴","author":"fatfish",
 "scripts":{"start":"electron .","build":"electron-builder --win nsis --publish never"},
 "devDependencies":{"electron":"^33.2.0","electron-builder":"^25.1.8"},
-"build":{"appId":"com.fatfish.desktop","productName":"大肥鱼","files":["main.js","preload.js","ball.html","icon.png","app/**"],
+"build":{"appId":"com.fatfish.desktop","productName":"大肥鱼","files":["main.js","preload.js","ball.html","quick.html","icon.png","app/**"],
 "win":{"icon":"build/icon.ico","target":"nsis"},"nsis":{"oneClick":true,"perMachine":false},"artifactName":"FatFish-Setup-${version}.exe"}}
