@@ -49,7 +49,7 @@ ipcMain.on('hide',()=>chat.hide());ipcMain.on('avatar',(e,u)=>{cfg.avatar=u;save
 ipcMain.on('ping',()=>{if(!chat.isVisible()&&!(quick&&quick.isVisible()))ball.webContents.send('dot',1)});
 ipcMain.on('notify',(e,t,b)=>{if(chat.isVisible()||(quick&&quick.isVisible()))return;ball.webContents.send('dot',1);const n=new Notification({title:t,body:b});n.on('click',showQuick);n.show()});
 let ds;ipcMain.on('bd',()=>{ds=ball.getPosition()});ipcMain.on('bm',(e,dx,dy)=>{if(ds)ball.setBounds({x:ds[0]+dx,y:ds[1]+dy,width:BW,height:BW})});
-ipcMain.on('bu',()=>{cfg.ball=ball.getPosition();save()});ipcMain.on('bc',toggleQuick);ipcMain.on('bx',menu);
+ipcMain.on('bu',()=>{cfg.ball=ball.getPosition();save()});ipcMain.on('bc',()=>toggleQuick());ipcMain.on('bx',menu);
 let quick,pin=false,st;
 const clamp=(v,a,b)=>Math.min(Math.max(v,a),Math.max(a,b));
 function showQuick(){const b=ball.getBounds(),a=screen.getDisplayMatching(b).workArea,W=340,H=330,right=b.x+b.width/2<a.x+a.width/2;
