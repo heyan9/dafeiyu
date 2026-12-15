@@ -1,0 +1,27 @@
+name: 打包Windows桌面版
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 复制网页到桌面版
+        shell: bash
+        run: mkdir -p desktop/app && cp index.html desktop/app/index.html
+      - name: 打包
+        working-directory: desktop
+        run: |
+          npm install
+          npx electron-builder --win nsis --publish never
+      - name: 发布到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: win-${{ github.run_number }}
+          name: Windows 桌面版 ${{ github.run_number }}
+          files: desktop/dist/*.exe
