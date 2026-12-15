@@ -1,40 +1,26 @@
 <!doctype html><meta charset=utf-8><style>
-*{box-sizing:border-box}html,body{margin:0;height:100%;background:transparent;font:14px/1.55 -apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;color:#6B7385}
-#c{position:absolute;inset:8px;background:#fff;border-radius:22px;box-shadow:0 10px 34px rgba(20,40,80,.16),0 0 0 1px #EEF2F8;display:flex;flex-direction:column;overflow:hidden;opacity:0}
-#c.in{animation:in .5s cubic-bezier(.16,1,.3,1) forwards}@keyframes in{from{transform:translateX(var(--sx,0))}to{opacity:1;transform:none}}
-#h{display:flex;align-items:center;gap:2px;padding:9px 10px 2px 16px;font-size:12px;color:#A3ABBD}#h b{flex:1;font-weight:500}
-.t{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;cursor:pointer;color:#A3ABBD;transition:background .2s}.t:hover{background:#F3F6FB}.t.on{color:#056DE8;background:#EAF3FF}
-svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-#m{flex:1;overflow-y:auto;padding:4px 12px 6px;display:flex;flex-direction:column;gap:6px;scrollbar-width:none}#m::-webkit-scrollbar{display:none}
-.b{max-width:88%;padding:7px 13px;border-radius:16px 16px 16px 6px;background:#F5F7FB;color:#6B7385;word-break:break-word;white-space:pre-wrap;animation:p .4s cubic-bezier(.34,1.56,.64,1);transform-origin:0 100%}
-.u{align-self:flex-end;background:#EAF3FF;color:#5578A8;border-radius:16px 16px 6px 16px;transform-origin:100% 100%}
-@keyframes p{from{opacity:0;transform:scale(.7) translateY(10px)}}
-#f{display:flex;align-items:flex-end;gap:2px;margin:4px 10px 10px;padding:3px 4px 3px 14px;background:#F5F7FB;border-radius:20px;border:1.5px solid transparent;transition:.25s}#f:focus-within{border-color:#C5DBF8;background:#fff;box-shadow:0 0 0 4px rgba(5,109,232,.07)}
-#i{flex:1;border:0;outline:0;background:none;resize:none;font:14px/1.5 inherit;font-family:inherit;color:#6B7385;max-height:72px;padding:6px 0}#i::placeholder{color:#B6BDCE}
-#s{width:32px;height:32px;border-radius:50%;background:#056DE8;color:#fff;display:grid;place-items:center;cursor:pointer;flex:none;opacity:.5;transition:.3s cubic-bezier(.34,1.56,.64,1)}#s.r{opacity:1;box-shadow:0 4px 12px rgba(5,109,232,.3)}#s svg{stroke:#fff;width:15px;height:15px}
-</style>
-<div id=c><div id=h><b>大肥鱼</b><span class=t id=sp title="她的回复自动朗读"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 010 7"/></svg></span><span class=t id=pn title="固定（点别处不收起）"><svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></svg></span><span class=t id=fu title="打开完整聊天"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4"/></svg></span></div>
-<div id=m></div>
-<div id=f><textarea id=i rows=1 placeholder="和她说点什么…"></textarea><span class=t id=mc title="语音：点一下开始说，再点一下发送"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span><span id=s><svg viewBox="0 0 24 24"><path d="M5 12l14-7-5 14-2.5-5.5z"/></svg></span></div></div>
-<script>const{ipcRenderer:R}=require('electron'),$=s=>document.querySelector(s),m=$('#m'),i=$('#i');
-const add=(t,c)=>{const d=document.createElement('div');d.className='b '+c;d.textContent=t;m.append(d);while(m.children.length>40)m.firstChild.remove();m.scrollTop=m.scrollHeight;return d};
-let wait=null;const unwait=()=>{wait&&wait.remove();wait=null};
-const grow=()=>{i.style.height='auto';i.style.height=Math.min(i.scrollHeight,72)+'px';$('#s').classList.toggle('r',!!i.value.trim())};
-R.on('show',(e,side)=>{const c=$('#c');c.style.setProperty('--sx',side=='l'?'-20px':'20px');c.classList.remove('in');void c.offsetWidth;c.classList.add('in');i.focus();R.invoke('qauto').then(v=>$('#sp').classList.toggle('on',!!v))});
-R.on('reply',(e,t)=>{unwait();String(t).split(/\n{2,}/).filter(x=>x.trim()).forEach(x=>add(x.trim(),'a'))});
-async function send(t){t=(t||i.value).trim();if(!t)return;i.value='';grow();add(t,'u');let ok;try{ok=await R.invoke('qsend',t)}catch{ok=0}if(!ok){add('她还在回上一句，稍等一下～','a');return}wait=add('…','a');setTimeout(unwait,60000)}
-i.oninput=grow;i.onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}if(e.key=='Escape')R.send('qpin',false)};
-$('#s').onclick=()=>send();$('#fu').onclick=()=>R.send('qfull');
-let pin=false;$('#pn').onclick=()=>{pin=!pin;$('#pn').classList.toggle('on',pin);R.send('qpin',pin)};
-$('#sp').onclick=async()=>{const v=!$('#sp').classList.contains('on');await R.invoke('qauto',v);$('#sp').classList.toggle('on',v)};
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:transparent;font:14px/1.5 -apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;color:#6B7385}
+#c{position:absolute;inset:6px;background:#fff;border-radius:26px;box-shadow:0 6px 24px rgba(20,40,80,.16),0 0 0 1px #EEF2F8;display:flex;align-items:center;gap:2px;padding:0 6px 0 18px;opacity:0;transition:box-shadow .3s}#c:focus-within{box-shadow:0 6px 24px rgba(20,40,80,.16),0 0 0 2px #C5DBF8}
+#c.in{animation:in .45s cubic-bezier(.16,1,.3,1) forwards}@keyframes in{from{transform:translateX(var(--sx,0)) scale(.92)}to{opacity:1;transform:none}}
+#i{flex:1;min-width:0;border:0;outline:0;background:none;font:14px inherit;font-family:inherit;color:#6B7385;height:100%}#i::placeholder{color:#B6BDCE}
+.t{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;cursor:pointer;color:#A3ABBD;flex:none;transition:.2s}.t:hover{background:#F3F6FB}.t.on{color:#fff;background:#F1475A;animation:pl 1.2s infinite}@keyframes pl{50%{opacity:.6}}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#s{background:#056DE8;color:#fff;opacity:.45;width:34px;height:34px}#s.r{opacity:1;box-shadow:0 4px 12px rgba(5,109,232,.3)}
+</style><div id=c><input id=i placeholder="和她说点什么…" autocomplete=off><span class=t id=mc title="语音：点一下开始说，再点一下发送"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span><span class=t id=s><svg viewBox="0 0 24 24"><path d="M5 12l14-7-5 14-2.5-5.5z"/></svg></span></div>
+<script>const{ipcRenderer:R}=require('electron'),$=s=>document.querySelector(s),i=$('#i'),P0='和她说点什么…';
+let tm;const ph=(t,ms)=>{i.placeholder=t;clearTimeout(tm);if(ms)tm=setTimeout(()=>i.placeholder=P0,ms)};
+R.on('show',(e,side)=>{const c=$('#c');c.style.setProperty('--sx',side=='l'?'-24px':'24px');c.classList.remove('in');void c.offsetWidth;c.classList.add('in');i.focus();ph(P0)});
+R.on('reply',()=>ph(P0));
+i.oninput=()=>$('#s').classList.toggle('r',!!i.value.trim());
+async function send(t){t=(t||i.value).trim();if(!t)return;i.value='';$('#s').classList.remove('r');let ok;try{ok=await R.invoke('qsend',t)}catch{ok=0}ph(ok?'她在想…':'她还在回上一句，稍等～',ok?60000:2000)}
+i.onkeydown=e=>{if(e.key=='Enter'&&!e.isComposing){e.preventDefault();send()}if(e.key=='Escape')R.send('qhide')};$('#s').onclick=()=>send();
 function wav(buf,sr){let n=0;buf.forEach(b=>n+=b.length);const f=new Float32Array(n);let p=0;buf.forEach(b=>{f.set(b,p);p+=b.length});const k=sr/16000,N=Math.floor(n/k),o=new Int16Array(N);
 for(let j=0;j<N;j++){let s=0,a=Math.floor(j*k),b=Math.max(a+1,Math.floor((j+1)*k));for(let q=a;q<b&&q<n;q++)s+=f[q];o[j]=Math.max(-1,Math.min(1,s/(b-a)))*32767}
 const h=new DataView(new ArrayBuffer(44)),W=(p,t)=>{for(let j=0;j<t.length;j++)h.setUint8(p+j,t.charCodeAt(j))};W(0,'RIFF');h.setUint32(4,36+N*2,true);W(8,'WAVEfmt ');h.setUint32(16,16,true);h.setUint16(20,1,true);h.setUint16(22,1,true);h.setUint32(24,16000,true);h.setUint32(28,32000,true);h.setUint16(32,2,true);h.setUint16(34,16,true);W(36,'data');h.setUint32(40,N*2,true);return{blob:new Blob([h,o]),sec:N/16000}}
 let rec=null;
 $('#mc').onclick=async()=>{if(rec){const r=rec;rec=null;$('#mc').classList.remove('on');return r()}
  try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}),ctx=new AudioContext({sampleRate:16000}),src=ctx.createMediaStreamSource(st),pr=ctx.createScriptProcessor(4096,1,1),buf=[];
- pr.onaudioprocess=e=>buf.push(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(pr);pr.connect(ctx.destination);$('#mc').classList.add('on');i.placeholder='在听…再点一下发送';
- rec=async()=>{pr.disconnect();src.disconnect();st.getTracks().forEach(t=>t.stop());const sr=ctx.sampleRate;ctx.close();i.placeholder='和她说点什么…';const w=wav(buf,sr);if(w.sec<.6)return;i.placeholder='识别中…';
-  try{const b64=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(',')[1]);f.readAsDataURL(w.blob)});const t=await R.invoke('qasr',b64);i.placeholder='和她说点什么…';if(t)send(t);else add('没听清，再说一次吧','a')}catch(e){i.placeholder='和她说点什么…';add('语音识别失败：'+String(e.message).replace(/^.*Error: /,''),'a')}}}
- catch{add('没有拿到麦克风权限','a')}};
-</script>
+ pr.onaudioprocess=e=>buf.push(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(pr);pr.connect(ctx.destination);$('#mc').classList.add('on');ph('在听…再点一下发送');R.send('qpin',true);
+ rec=async()=>{pr.disconnect();src.disconnect();st.getTracks().forEach(t=>t.stop());const sr=ctx.sampleRate;ctx.close();R.send('qpin',false);const w=wav(buf,sr);if(w.sec<.6)return ph(P0);ph('识别中…');
+  try{const b64=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(',')[1]);f.readAsDataURL(w.blob)});const t=await R.invoke('qasr',b64);if(t){ph(P0);send(t)}else ph('没听清，再说一次吧',2500)}catch(e){ph('识别失败：'+String(e.message).replace(/^.*Error: /,'').slice(0,20),3000)}}}
+ catch{ph('没有拿到麦克风权限',3000)}};</script>

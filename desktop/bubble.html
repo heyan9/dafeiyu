@@ -1,0 +1,12 @@
+<!doctype html><meta charset=utf-8><style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:14px/1.55 -apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;user-select:none}
+#x{position:absolute;bottom:4px;left:6px;right:6px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}.r #x{align-items:flex-end}
+.b{max-width:260px;padding:8px 15px;border-radius:17px;background:#fff;color:#6B7385;word-break:break-word;white-space:pre-wrap;box-shadow:0 6px 22px rgba(20,40,80,.14),0 0 0 1px #EEF2F8;transform-origin:0 100%;animation:p .5s cubic-bezier(.34,1.56,.64,1);transition:opacity .5s,transform .5s}
+.r .b{transform-origin:100% 100%}.l .b:last-child{border-bottom-left-radius:5px}.r .b:last-child{border-bottom-right-radius:5px}
+@keyframes p{from{opacity:0;transform:scale(.4) translateY(26px)}}.b.o{opacity:0;transform:translateY(-8px) scale(.96)}
+</style><div id=x></div>
+<script>const{ipcRenderer:R}=require('electron'),box=document.getElementById('x');let q=[],run=0;
+R.on('say',(e,t,s)=>{document.body.className=s;String(t).split(/\n{2,}/).map(x=>x.trim()).filter(Boolean).forEach(x=>q.push(x));go()});
+async function go(){if(run)return;run=1;while(q.length){add(q.shift());await new Promise(r=>setTimeout(r,800))}run=0}
+function add(t){const d=document.createElement('div');d.className='b';d.textContent=t;box.append(d);while(box.children.length>4)box.firstChild.remove();
+ setTimeout(()=>{d.classList.add('o');setTimeout(()=>{d.remove();if(!box.children.length&&!q.length)R.send('bempty')},550)},Math.min(15000,4500+t.length*140))}</script>
