@@ -257,7 +257,7 @@ function list(){const q=$('#ms').value.trim(),a=[...mem].reverse().filter(m=>(ta
 $('#mlist').onclick=e=>{const id=e.target.dataset.d;if(id){mem=mem.filter(m=>m.id!=id);saveM();list()}};
 /* settings */
 const F=[['dark','夜间模式','check'],['idle','通话时一直没人说话，自动挂断（分钟）','number'],['me','你的昵称'],['sound','聊天音效','check'],['voice','语音回复（每条文字配一条语音）','check'],['auto','自动播放语音（部分手机会拦截）','check'],['pro','她会主动找我聊天（页面开着时）','check'],['proMin','主动说话间隔（分钟，最少 5）','number'],['dia','每天自动写日记','check'],['web','联网搜索（问天气、新闻、价格等时自动上网查）','check']];
-const DF=[['watch','陪伴模式：她会定时看你的屏幕，陪你工作/打游戏并偶尔搭话','check'],['watchMin','看屏幕间隔（分钟）','number'],['wmodel','陪伴用的看图模型（默认模型看不了图时再填，否则留空）']];
+const DF=[['watch','陪伴模式：她会定时看你的屏幕，陪你工作/打游戏并偶尔搭话','check'],['watchMin','每隔多少分钟陪我一轮（每轮连续看 8~20 次屏幕，默认 20）','number'],['wmodel','陪伴用的看图模型（默认模型看不了图时再填，否则留空）']];
 const fld=(k,l,t)=>t=='check'?`<label class="sw"><span>${l}</span><input type="checkbox" data-k="${k}" ${S[k]?'checked':''}></label>`:`<label class="fl">${l}</label>`+(t=='area'?`<textarea class="fi" data-k="${k}">${esc(String(S[k]||''))}</textarea>`:`<input class="fi" data-k="${k}" type="${t||'text'}" value="${esc(String(S[k]||''))}" autocomplete="off">`);
 const acctHtml=()=>S.acct?`<div class="fh">账号</div><p class="fl" style="line-height:1.7">已登录：<b style="color:var(--tx)">${esc(S.acct)}</b><br>聊天记录（含图片）和记忆会在你的所有设备间自动同步。</p><button class="chip" id="lo">退出登录</button>`:`<div class="fh">账号</div><p class="fl" style="line-height:1.7">不登录也能聊。注册登录后，聊天记录、图片和记忆会跨设备同步，换手机也不会丢。</p><input class="fi" id="an" placeholder="用户名（2-20 位）" autocomplete="username"><input class="fi" id="ap" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password" style="margin-top:8px"><div style="display:flex;gap:8px;margin-top:10px"><button class="chip a" id="ali">登录</button><button class="chip" id="are">注册</button></div>`;
 async function authGo(kind){try{const n=$('#an').value.trim(),pw=$('#ap').value,r=await fetch(API+'/auth/'+kind,{method:'POST',headers:hd(),body:JSON.stringify({name:n,pw})}),j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'失败 '+r.status);
@@ -286,18 +286,21 @@ async function makeDraw(desc){const v=await drawSVG(desc),iid=S.uid+'/'+uid();fe
 const addSticker=(c,id)=>{const d=document.createElement('div');d.className='bub st';d.innerHTML=`<img src="${API}/img/${id}" alt="表情包">`;c.append(d)};
 const addDraw=(c,u)=>{const d=document.createElement('div');d.className='bub dw';d.innerHTML=`<img src="${u}" alt="">`;c.append(d);return d};
 const extras=(c,m)=>{if(m.stk)addSticker(c,m.stk);const u=m.dsvg||(m.dr?API+'/img/'+m.dr:'');if(u)addDraw(c,u)};
-async function finish(a,col,d){d=d||0;const raw=a.t,mk=parseMk(a.t);a.t=mk.t;a.t?fillA(col,a.t):col.innerHTML='';if(a.t&&S.voice){a.v=1;addVoice(col,a.t,S.auto)}const st=mk.stk&&(CFG.stk||[])[mk.stk-1];if(st){a.stk=st.id;addSticker(col,st.id)}const pushed=!!(a.t||!(mk.tools||mk.ag));if(pushed){chat.push(a);saveC();sync()}else if(col.parentElement)col.parentElement.remove();toBot();if(d<8&&(mk.ag||mk.tools))agentRun(mk,col,d,raw,pushed);
+async function finish(a,col,d){d=d||0;const raw=a.t,mk=parseMk(a.t);a.t=mk.t;a.t?fillA(col,a.t):col.innerHTML='';if(a.t&&S.voice){a.v=1;addVoice(col,a.t,S.auto)}const st=mk.stk&&(CFG.stk||[])[mk.stk-1];if(st){a.stk=st.id;addSticker(col,st.id)}const pushed=!!(a.t||!(mk.tools||mk.ag));try{window.desktop&&window.desktop.reply&&a.t&&window.desktop.reply(a.t)}catch{}if(pushed){chat.push(a);saveC();sync()}else if(col.parentElement)col.parentElement.remove();toBot();if(d<8&&(mk.ag||mk.tools))agentRun(mk,col,d,raw,pushed);
 if(mk.draw){const ph=document.createElement('div');ph.className='bub dw';ph.textContent='🎨 正在画…';col.append(ph);toBot();try{const k=await makeDraw(mk.draw);a.dr=k.iid;a.dsvg=k.url;ph.innerHTML=`<img src="${k.url}" alt="">`;saveC();sync();toBot()}catch{ph.remove()}}}
-/* ===== 陪伴模式 ===== */
-let ACT=LS('ff_act')||[],lastW=0,wBusy=0,lastWS=0;
+/* ===== 陪伴模式 v2：每隔 N 分钟一轮，每轮连续看 8~20 次屏幕 ===== */
+let ACT=LS('ff_act')||[],lastW=Date.now()-Math.max(1,+S.watchMin||20)*6e4+6e4,wsRun=0;
 const actTip=()=>{const a=ACT.filter(x=>Date.now()-x.ts<36e5).slice(-6);return a.length?'\n\n【陪伴模式：你刚才从屏幕上看到用户在做的事，自然参考，别每次都提】\n'+a.map(x=>'- '+new Date(x.ts).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+' '+x.t).join('\n'):''};
 window.__toggleWatch=()=>{S.watch=!S.watch;saveS();toast(S.watch?'陪伴模式已开启':'陪伴模式已关闭')};window.__watchState=()=>!!S.watch;
-function watchTick(){if(!S.watch||!window.desktop||wBusy||busy||C||dwrite)return;if(Date.now()-lastW>=Math.max(1,+S.watchMin||5)*6e4)watchOnce()}
-async function watchOnce(){wBusy=1;lastW=Date.now();try{const x=await window.desktop.screenshot();if(!x)return;
-const rc=chat.filter(m=>m.r=='a').slice(-3).map(m=>m.t).join(' / ')||'无';
-const o=jparse(await ask([{role:'system',content:S.persona},{role:'user',content:[{type:'image_url',image_url:{url:x.full}},{type:'text',text:'这是'+S.me+'此刻的电脑屏幕，你正在默默陪着他。你最近说过：'+rc+'\n只输出 JSON：{"doing":"一句话描述他在做什么（写代码/打某游戏/看视频/聊天…）","say":"你想对他说的话，1~2句像微信，温柔俏皮；大多数时候没必要打扰，就留空字符串"}。遇到密码、隐私内容不要提及。'}]}],.8,S.wmodel||S.model));
+window.__quickSend=t=>{if(busy||!t)return 0;ta.value=t;send();return 1};
+window.__quickAsr=async b=>{const r=await fetch(API+'/asr',{method:'POST',headers:hd(),body:JSON.stringify({audio:b})}),j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'识别失败 '+r.status);return(j.text||'').trim()};
+window.__setAuto=v=>{S.auto=!!v;if(v)S.voice=true;saveS()};window.__getAuto=()=>!!S.auto;
+function watchTick(){if(!S.watch||!window.desktop||wsRun||busy||C||dwrite)return;if(Date.now()-lastW>=Math.max(1,+S.watchMin||20)*6e4){lastW=Date.now();watchSession()}}
+async function watchSession(){wsRun=1;const n=8+Math.floor(Math.random()*13),said=[];try{for(let i=0;i<n&&S.watch;i++){await watchOnce(i,n,said);if(i<n-1)await new Promise(r=>setTimeout(r,(10+Math.random()*55)*1e3))}}finally{wsRun=0}}
+async function watchOnce(i,n,said){if(busy||C)return;try{const x=await window.desktop.screenshot();if(!x)return;
+const o=jparse(await ask([{role:'system',content:S.persona},{role:'user',content:[{type:'image_url',image_url:{url:x.full}},{type:'text',text:'这是'+S.me+'此刻的电脑屏幕。你正在他旁边连续陪伴（这一轮的第'+(i+1)+'/'+n+'次看屏幕，每次间隔十几秒到一分钟）。这一轮你已经说过：'+(said.slice(-5).join(' / ')||'还没说过')+'\n像坐在他旁边的朋友，随着屏幕变化自然接话、吐槽、关心，别重复已经说过的；大约三分之二的时候说一两句短话，实在没变化才留空。\n只输出 JSON：{"doing":"一句话描述他在做什么（写代码/打某游戏/看视频/聊天…）","say":"你想说的话，像微信，温柔俏皮；没话说就留空字符串"}。遇到密码、隐私内容不要提及。'}]}],.85,S.wmodel||S.model));
 if(!o)return;if(o.doing){ACT.push({ts:Date.now(),t:String(o.doing).slice(0,60)});ACT=ACT.slice(-12);SV('ff_act',ACT)}
-const t=String(o.say||'').trim();if(t&&Date.now()-lastWS>6e5&&!busy&&!C){lastWS=Date.now();const a={r:'a',t,ts:Date.now()},col=mkRow('a',a.ts);snd.recv();window.desktop.notify&&window.desktop.notify(S.name,t.slice(0,100));finish(a,col,99);toBot()}}catch(e){}finally{wBusy=0}}
+const t=String(o.say||'').trim();if(t&&!busy&&!C){said.push(t);const a={r:'a',t,ts:Date.now()},col=mkRow('a',a.ts);snd.recv();window.desktop.notify&&window.desktop.notify(S.name,t.slice(0,200));finish(a,col,99);toBot()}}catch(e){}}
 /* proactive */
 let lastAct=Date.now(),lastPro=0,proN=0,proBusy=0,lastD=0;
 ['pointerdown','keydown'].forEach(e=>addEventListener(e,()=>{lastAct=Date.now()}));
