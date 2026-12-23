@@ -456,7 +456,7 @@ render();pickNode().then(()=>{pull();loadCfg()});setTimeout(()=>{try{pushAv()}ca
 </script>
 <script>
 (()=>{
-let L=LS('ff_plain')||[],id=null,run=null,files=[],models=LS('ff_models')||[];
+let L=LS('ff_plain')||[],id=null,run=null,files=[],models=[...new Set([...['deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4-Pro', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'Qwen/Qwen3.5-397B-A17B', 'Qwen/Qwen3.8-Flash-Next', 'Qwen/Qwen3.8-27B', 'ZhipuAI/GLM-5.2', 'ZhipuAI/GLM-4.7-Flash', 'MiniMax/MiniMax-M3', 'stepfun-ai/Step-3.7-Flash'],...(LS('ff_mine')||[])])];
 const P=$('#pc'),Q=$('#pm'),I=$('#pin'),G=$('#pgo'),CM=$('#cm'),SH=$('#shade'),MO=$('#pmo'),T=$('#pt');
 const cur=()=>L.find(c=>c.id===id);
 const save=()=>{if(SV('ff_plain',L))return;
@@ -467,9 +467,8 @@ function list(){$('#pfish').textContent='🐳 '+S.name;$('#pfish').className=id?
 $('#cl').innerHTML=L.map(c=>`<p><button data-c="${c.id}" class="${c.id===id?'cur':''}">${esc(c.title)}</button><button data-ren="${c.id}" aria-label="改名">✎</button><button data-del="${c.id}" aria-label="删除">✕</button></p>`).join('')}
 function modelList(){const c=cur(),v=c&&c.model||S.model,all=[...new Set([v,S.model,...models])];
 MO.innerHTML=all.map(m=>`<option value="${esc(m).replace(/"/g,'&quot;')}">${esc(m.split('/').pop())}</option>`).join('')+'<option value="+">手动输入模型名…</option>';MO.value=v}
-async function loadModels(){try{const r=await fetch(S.base+'/models',{headers:hd()}),j=await r.json();const a=(j.data||[]).map(x=>x.id).filter(Boolean);if(a.length){models=a;SV('ff_models',a);if(cur())modelList()}}catch{}}
 MO.onchange=()=>{const c=cur();if(MO.value=='+'){MO.hidden=true;const x=document.createElement('input');x.placeholder='模型名，回车确认';x.style.cssText='margin-left:auto;min-width:0';MO.after(x);x.focus();
-x.onkeydown=e=>{if(e.key=='Enter')x.blur()};x.onblur=()=>{const v=x.value.trim();x.remove();MO.hidden=false;if(v){models=[v,...models.filter(m=>m!=v)];SV('ff_models',models);c.model=v;save()}modelList()}}else{c.model=MO.value;save()}};
+x.onkeydown=e=>{if(e.key=='Enter')x.blur()};x.onblur=()=>{const v=x.value.trim();x.remove();MO.hidden=false;if(v){models=[v,...models.filter(m=>m!=v)];SV('ff_mine',models);c.model=v;save()}modelList()}}else{c.model=MO.value;save()}};
 function bubble(m){const d=document.createElement('div');
 if(m.r=='user'){d.className='me';d.innerHTML=(m.files||[]).map(f=>f.img?`<img src="${f.img}" alt="">`:`<small>📎 ${esc(f.name)}</small>`).join('')+(m.t?`<span>${esc(m.t)}</span>`:'')}
 else{d.innerHTML='<div></div><button>复制</button>';d.firstChild.innerHTML=md(m.t||'…');d.lastChild.onclick=()=>navigator.clipboard.writeText(m.t).then(()=>toast('已复制'),()=>toast('复制失败'))}
@@ -481,12 +480,12 @@ const rename=v=>{const c=cur();if(c){c.title=v.trim()||c.title;c.named=1;T.value
 T.onchange=()=>rename(T.value);T.onkeydown=e=>{if(e.key=='Enter')T.blur()};
 $('#tri').onclick=()=>drawer(true);$('#pmenu').onclick=()=>drawer(true);SH.onclick=()=>drawer(false);
 $('#pset').onclick=$('#pset2').onclick=()=>{drawer(false);$('#bs').click()};
-$('#pnew').onclick=()=>{const c={id:uid(),title:'新对话',ms:[]};L.unshift(c);id=c.id;files=[];chips();save();show();loadModels()};
+$('#pnew').onclick=()=>{const c={id:uid(),title:'新对话',ms:[]};L.unshift(c);id=c.id;files=[];chips();save();show()};
 CM.onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
 if(d.ren){id=d.ren;show();T.focus();T.select();return}
 if(d.del){if(b.textContent!='删除？'){b.textContent='删除？';return}
 if(run&&run.cid===d.del)run.ac.abort();L=L.filter(c=>c.id!==d.del);save();if(id===d.del){id=null;show()}else list();return}
-if('c'in d){if(id!==(d.c||null)){files=[];chips()}id=d.c||null;show();if(id&&!models.length)loadModels()}};
+if('c'in d){if(id!==(d.c||null)){files=[];chips()}id=d.c||null;show()}};
 const chips=()=>{$('#pfs').innerHTML=files.map((f,i)=>`<span>📎 ${esc(f.name)} <b data-i="${i}">×</b></span>`).join('')};
 $('#pfs').onclick=e=>{const i=e.target.dataset.i;if(i){files.splice(+i,1);chips()}};
 const lib=(src,n)=>window[n]?Promise.resolve():new Promise((ok,no)=>{const x=document.createElement('script');x.src=src;x.onload=ok;x.onerror=()=>no(Error('解析组件加载失败'));document.head.append(x)});
