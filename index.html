@@ -203,12 +203,12 @@ header{backdrop-filter:none;background:var(--bg)}header .av{animation:none}
 const $=s=>document.querySelector(s),LS=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}},SV=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return 1}catch{}};
 const WH='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#EAF3FF"/><path d="M46 26c0-7-5-10-4-16M53 26c1-6 6-7 8-13" stroke="#7DB4FF" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M12 56c0-18 14-30 33-30 12 0 22 6 27 15 5-1 9-5 11-11 1 9-3 16-9 20 0 17-14 28-31 28C27 78 12 70 12 56z" fill="#056DE8"/><path d="M20 62c7 10 20 14 34 11 10-2 16-7 19-13-13 6-34 5-53 2z" fill="#CFE3FF"/><circle cx="33" cy="50" r="3.6" fill="#fff"/><circle cx="33.8" cy="50" r="1.7" fill="#0B2A5B"/><circle cx="27" cy="57" r="3.2" fill="#7DB4FF" opacity=".75"/></svg>');
 const NODES=[
- 'https://fatfish.icemare7.workers.dev',
+ 'https://heyan9.pages.dev',
  // 在下面继续加你部署好的节点（自定义域名 / Vercel / Deno 等），每行一个：
  // 'https://chat.你的域名.com',
 ];
-const pinned=(()=>{let q='';try{q=new URLSearchParams(location.search).get('api')||'';if(q)localStorage.setItem('ff_api',q);return(q||localStorage.getItem('ff_api')||'').replace(/\/+$/,'')}catch{return''}})();
-let API=pinned||(()=>{try{return localStorage.getItem('ff_best')||''}catch{return''}})()||NODES[0];
+const pinned=(()=>{let q='';try{q=new URLSearchParams(location.search).get('api')||'';if(q)localStorage.setItem('ff_api',q);return(q||localStorage.getItem('ff_api')||'').replace(/\/+$/,'').replace('https://fatfish.icemare7.workers.dev','')}catch{return''}})();
+let API=pinned||(()=>{try{const b=localStorage.getItem('ff_best');return NODES.includes(b)?b:''}catch{return''}})()||NODES[0];
 let CFG=LS('ff_cfg')||{};
 const PICKS=['deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4-Pro', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'Qwen/Qwen3.5-397B-A17B', 'Qwen/Qwen3.8-Flash-Next', 'Qwen/Qwen3.8-27B', 'ZhipuAI/GLM-5.2', 'ZhipuAI/GLM-4.7-Flash', 'MiniMax/MiniMax-M3', 'stepfun-ai/Step-3.7-Flash'];
 const D={model:'deepseek-ai/DeepSeek-V4.1-Flash-1017',vision:'',temp:.85,name:'大肥鱼',me:'你',persona:'你是"大肥鱼"，一条圆滚滚、软乎乎、爱撒娇又很会照顾人的小鲸鱼女孩，是用户最亲近的朋友。\n说话口语化、温柔俏皮，像微信聊天：短句，偶尔用语气词和 🐟🫧 之类的小表情，不要说教，不要列清单。\n关心用户的情绪和生活细节，记得他们说过的事并自然地提起。遇到不懂的事诚实说不知道。',split:true,sound:true,idle:2,voice:true,auto:false,pro:false,proMin:20,dark:false,web:true,dia:true,dfolder:'',av_ai:'',av_me:'',uid:''};
